@@ -366,8 +366,11 @@ $("izgara").addEventListener("click", e => { const b = e.target.closest(".kutucu
 
 /* ---------- kişi ekranı ---------- */
 function baslikCiz() { const k = kisiBul(simdiki); if (!k) return; $("kAd").textContent = k.ad; $("kAvatar").style.setProperty("--renk", k.renk); $("kAvatar").innerHTML = foto(k); }
-function kisiAc(id) { simdiki = id; sonGelen = null; sonListe = ""; $("ana").hidden = true; $("kisi").hidden = false; baslikCiz(); panel("bos"); dinleCiz(); mesajlariAl(); }
-function anaya() { sesDur(); if (mod === "kayit") kayitIptal(); simdiki = null; $("kisi").hidden = true; $("ana").hidden = false; durumAl(); }
+function kisiAc(id) {
+  simdiki = id; sonGelen = null; sonListe = ""; $("ana").hidden = true; $("kisi").hidden = false; baslikCiz(); panel("bos"); dinleCiz(); mesajlariAl();
+  if ((D.kayit_once ?? 1) > 0) sesHatti().catch(() => {});      // ön pay için mikrofonu şimdiden aç
+}
+function anaya() { sesDur(); if (mod === "kayit") kayitIptal(); simdiki = null; $("kisi").hidden = true; $("ana").hidden = false; mikrofonKapat(); durumAl(); }
 let bildirimT = null;
 function bildir(yazi, hata) {
   const b = $("bildirim"); b.className = "bildirim" + (hata ? " hata" : "");
@@ -422,8 +425,28 @@ function sesDur() { ses.pause(); kuyruk = []; kuyrukToplam = 0; if (caliyorId !=
 ses.addEventListener("ended", () => { if (kuyruk.length) { caliyorId = null; setTimeout(siradaki, 600); } else sesDur(); });
 
 /* ---------- kayıt ---------- */
-let akim = null, kaydedici = null, parcalar = [], kayitBas = 0, sayacT = null, analiz = null, animT = null;
+// Ses ham PCM olarak alınır (AudioWorklet). Kişi ekranı açıkken son D.kayit_once saniye bellekte tutulur,
+// böylece düğmeye basar basmaz konuşmaya başlayınca sözün başı kesilmez. Durdur'a basınca ekran hemen ana
+// sayfaya döner ama mikrofon D.kayit_sonra saniye daha kaydeder. Kayıt WAV olarak gider; sunucu ffmpeg ile
+// Telegram sesli notuna çevirir. Bellekteki ses kayda girmedikçe hiçbir yere gönderilmez.
+let akim = null, kayitBas = 0, sayacT = null, analiz = null, animT = null;
+let kaynak = null, isleyici = null, susturucu = null, isleyiciHazir = null;
+let onTampon = [], onTamponBoy = 0, aktif = null, bekleyenSayisi = 0;
+const hedefler = new Set();                    // şu an ses toplayan kayıtlar (biri bitiş payında olabilir)
 const ctx = window.AudioContext ? new AudioContext() : null;
+const ISLEYICI = `class KutuKayit extends AudioWorkletProcessor {
+  constructor() { super(); this.b = new Float32Array(2048); this.n = 0; }
+  process(girdi) {
+    const k = girdi[0] && girdi[0][0];
+    if (k) for (let i = 0; i < k.length;) {
+      const m = Math.min(k.length - i, this.b.length - this.n);
+      this.b.set(k.subarray(i, i + m), this.n); this.n += m; i += m;
+      if (this.n === this.b.length) { this.port.postMessage(this.b.slice()); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor("kutu-kayit", KutuKayit);`;
 $("canli").innerHTML = "<i></i>".repeat(24);
 function panel(m) {
   mod = m; $("panel").className = "panel " + ({ kayit: "kayit", hata: "hata" }[m] || "");
@@ -435,41 +458,102 @@ async function mikrofon() {
   akim = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   return akim;
 }
+async function sesHatti() {
+  if (!ctx || !ctx.audioWorklet) throw new Error("ses işleme yok");
+  await mikrofon();
+  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+  if (!isleyiciHazir) isleyiciHazir = ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([ISLEYICI], { type: "application/javascript" })));
+  await isleyiciHazir;
+  if (kaynak && kaynak.mediaStream === akim) return;
+  hattiSok();
+  kaynak = ctx.createMediaStreamSource(akim);
+  isleyici = new AudioWorkletNode(ctx, "kutu-kayit");
+  isleyici.port.onmessage = e => parcaAl(e.data);
+  analiz = ctx.createAnalyser(); analiz.fftSize = 512;
+  susturucu = ctx.createGain(); susturucu.gain.value = 0;      // işleyici çalışsın diye çıkışa bağlı, ama sessiz
+  kaynak.connect(isleyici); kaynak.connect(analiz); isleyici.connect(susturucu).connect(ctx.destination);
+}
+function hattiSok() {
+  for (const n of [kaynak, isleyici, susturucu, analiz]) try { n && n.disconnect(); } catch (e) {}
+  kaynak = isleyici = susturucu = analiz = null; onTampon = []; onTamponBoy = 0;
+}
+// Kişi ekranından çıkınca mikrofon kapanır (bitiş payında bekleyen kayıt varsa o bitince)
+function mikrofonKapat() {
+  if (hedefler.size || simdiki !== null) return;
+  hattiSok();
+  if (akim) { akim.getTracks().forEach(t => t.stop()); akim = null; }
+}
+function parcaAl(p) {
+  for (const h of hedefler) h.push(p);
+  // Ön pay tamponu her zaman dolar (bir önceki kaydın bitiş payı sürerken bile), yalnızca mesaj çalarken boşalır
+  if (!ses.paused) { onTampon = []; onTamponBoy = 0; return; }   // çalan mesajın sesi kayda karışmasın
+  onTampon.push(p); onTamponBoy += p.length;
+  const sinir = (D.kayit_once ?? 1) * ctx.sampleRate;
+  while (onTampon.length && onTamponBoy - onTampon[0].length >= sinir) onTamponBoy -= onTampon.shift().length;
+}
+function birlestir(liste) {
+  const n = liste.reduce((t, p) => t + p.length, 0), c = new Float32Array(n);
+  let i = 0; for (const p of liste) { c.set(p, i); i += p.length; } return c;
+}
+// Konuşma için ~24 kHz yeter: örnekleri tam katla seyreltip (ortalama alarak) 16 bit mono WAV yapar
+function wavYap(pcm, hiz) {
+  const k = Math.max(1, Math.floor(hiz / 22050)), n = Math.floor(pcm.length / k), yeniHiz = Math.round(hiz / k);
+  const tampon = new ArrayBuffer(44 + n * 2), v = new DataView(tampon);
+  const yaz = (o, m) => { for (let i = 0; i < m.length; i++) v.setUint8(o + i, m.charCodeAt(i)); };
+  yaz(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); yaz(8, "WAVE"); yaz(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, yeniHiz, true);
+  v.setUint32(28, yeniHiz * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); yaz(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    let t = 0; for (let j = 0; j < k; j++) t += pcm[i * k + j];
+    const x = Math.max(-1, Math.min(1, t / k)); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Blob([tampon], { type: "audio/wav" });
+}
 async function kayitBasla() {
+  if (mod === "kayit") return;
   sesDur();
-  try { await mikrofon(); } catch (e) { $("hataYazi").textContent = t("mik_yok"); panel("hata"); setTimeout(() => panel("bos"), 2500); return; }
-  if (ctx && ctx.state === "suspended") ctx.resume();
-  const tur = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", ""].find(t => !t || (window.MediaRecorder && MediaRecorder.isTypeSupported(t)));
-  kaydedici = new MediaRecorder(akim, tur ? { mimeType: tur, audioBitsPerSecond: 64000 } : undefined);
-  parcalar = []; kaydedici.ondataavailable = e => { if (e.data.size) parcalar.push(e.data); };
-  kaydedici.start(250); kayitBas = performance.now(); panel("kayit"); $("sayac").textContent = "0:00";
+  try { await sesHatti(); } catch (e) { $("hataYazi").textContent = t("mik_yok"); panel("hata"); setTimeout(() => panel("bos"), 2500); return; }
+  // Düğmeden hemen önceki ses (çalan mesaj yoksa)
+  const on = birlestir(onTampon), n = Math.round((D.kayit_once ?? 1) * ctx.sampleRate);
+  aktif = [on.subarray(Math.max(0, on.length - n))]; onTampon = []; onTamponBoy = 0;
+  hedefler.add(aktif);
+  kayitBas = performance.now(); panel("kayit"); $("sayac").textContent = "0:00";
   sayacT = setInterval(() => { const s = (performance.now() - kayitBas) / 1000; $("sayac").textContent = sure(s); if (s >= D.maks_saniye) kayitBitir(); }, 250);
-  if (ctx) { const kaynak = ctx.createMediaStreamSource(akim); analiz = ctx.createAnalyser(); analiz.fftSize = 512; kaynak.connect(analiz); canliCiz(); }
+  canliCiz();
 }
 function canliCiz() {
+  if (!analiz) return;
   const ic = $("canli").children, veri = new Uint8Array(analiz.fftSize), gecmis = new Array(24).fill(0.08);
   const adim = () => {
-    if (mod !== "kayit") return;
+    if (mod !== "kayit" || !analiz) return;
     analiz.getByteTimeDomainData(veri); let t = 0; for (const v of veri) t += (v - 128) * (v - 128);
     gecmis.push(Math.min(1, Math.sqrt(t / veri.length) / 40 + 0.08)); gecmis.shift();
     for (let i = 0; i < 24; i++) ic[i].style.height = (gecmis[i] * 100) + "%";
     animT = requestAnimationFrame(adim);
   }; adim();
 }
-function kayitDurdur() { clearInterval(sayacT); cancelAnimationFrame(animT); return new Promise(r => { if (!kaydedici || kaydedici.state === "inactive") return r(null); kaydedici.onstop = () => r(new Blob(parcalar, { type: kaydedici.mimeType || "audio/webm" })); kaydedici.stop(); }); }
+function kayitDurdur() { clearInterval(sayacT); cancelAnimationFrame(animT); const k = aktif; aktif = null; return k; }
 async function kayitBitir() {
   if (mod !== "kayit") return;
-  const sn = (performance.now() - kayitBas) / 1000; const blob = await kayitDurdur();
-  if (!blob || sn < 0.8) { $("hataYazi").textContent = t("kisa"); panel("hata"); setTimeout(() => mod === "hata" && panel("bos"), 1800); return; }
+  const sn = (performance.now() - kayitBas) / 1000, kayit = kayitDurdur();
+  if (!kayit || sn < 0.8) {
+    hedefler.delete(kayit);
+    $("hataYazi").textContent = t("kisa"); panel("hata"); setTimeout(() => mod === "hata" && panel("bos"), 1800); return;
+  }
   const k = kisiBul(simdiki), kisi = simdiki;
-  panel("bos"); anaya();                                   // hemen ana ekrana dön
+  bekleyenSayisi++;
+  panel("bos"); anaya();                                   // hemen ana ekrana dön; mikrofon bitiş payı kadar daha dinler
   bildir(t("gonderildi")(k.ad));
+  await new Promise(r => setTimeout(r, (D.kayit_sonra ?? 1) * 1000));
+  hedefler.delete(kayit); bekleyenSayisi--;
+  const wav = wavYap(birlestir(kayit), ctx.sampleRate);
+  mikrofonKapat();
   try {
-    const r = await fetch("/api/gonder?kisi=" + kisi, { method: "POST", body: blob, headers: { "Content-Type": blob.type || "application/octet-stream" } });
+    const r = await fetch("/api/gonder?kisi=" + kisi, { method: "POST", body: wav, headers: { "Content-Type": "audio/wav" } });
     if (!r.ok) throw new Error(await r.text());
   } catch (e) { bildir(t("gonderilemedi"), true); }
 }
-async function kayitIptal() { await kayitDurdur(); panel("bos"); }
+function kayitIptal() { hedefler.delete(kayitDurdur()); panel("bos"); }
 $("mik").addEventListener("click", kayitBasla);
 $("dur").addEventListener("click", kayitBitir);
 

@@ -136,6 +136,20 @@ pre.kayit { background: var(--bg); border: 1px solid var(--line); border-radius:
         <label class="secim"><input type="checkbox" data-ayar="ses_otomatik" data-mesaj="Otomatik ses seçimi"> USB hoparlör ve mikrofonu otomatik seç (elle seçince kapanır)</label>
       </section>
       <section class="kart bilgi">
+        <h2>Kayıt payı</h2>
+        <p class="kucuk" style="margin:0">Çocuk konuşmaya düğmeye basar basmaz başlıyor ya da durdur'a erken basıyorsa sözün başı ve sonu kesilmesin.</p>
+        <div class="izgara2">
+          <label class="alan"><span>Kayıt düğmesinden önce</span>
+            <select data-ayar="kayit_once" data-mesaj="Kayıt öncesi pay">
+              <option value="0">Yok</option><option value="0.5">0,5 saniye</option><option value="1">1 saniye</option>
+              <option value="1.5">1,5 saniye</option><option value="2">2 saniye</option></select></label>
+          <label class="alan"><span>Durdur düğmesinden sonra</span>
+            <select data-ayar="kayit_sonra" data-mesaj="Kayıt sonrası pay">
+              <option value="0">Yok</option><option value="0.5">0,5 saniye</option><option value="1">1 saniye</option>
+              <option value="1.5">1,5 saniye</option><option value="2">2 saniye</option></select></label>
+        </div>
+      </section>
+      <section class="kart bilgi">
         <h2>Bildirim zili</h2>
         <label class="secim"><input type="checkbox" data-ayar="zil_acik" data-mesaj="Zil ayarı"> Yeni mesaj gelince zil çalsın</label>
         <label class="alan"><span>Zil yüksekliği (hoparlör seviyesine göre)</span>

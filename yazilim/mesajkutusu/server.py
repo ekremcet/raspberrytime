@@ -90,6 +90,8 @@ AYARLAR = {
     "cocuk_adi": ("", "bosmetin:30", None),     # bot uyarılarında geçer ("Bunu ... göremez")
     "dil": ("tr", "secim:tr,en", None),
     "maks_saniye": ("60", "sayi:5:300", "MAKS_SANIYE"),
+    "kayit_once": ("1", "sayi:0:3", None),     # kayıt düğmesinden ÖNCEKİ saniyeler de kayda girsin
+    "kayit_sonra": ("1", "sayi:0:3", None),    # durdur düğmesinden SONRA bu kadar daha kaydetsin
     "saklanan_mesaj": ("40", "sayi:5:500", None),
     "dinlendi_tepki": ("1", "bool", None),
     "uzaktan_arayuz": ("0", "bool", "UZAKTAN_ARAYUZ"),
@@ -621,6 +623,7 @@ async def durum(req):
         "SELECT kisi, COUNT(*) n FROM mesajlar WHERE yon='gelen' AND dinlendi=0 AND dosya IS NOT NULL GROUP BY kisi")}
     return web.json_response({
         "kutu_adi": b.ayar("kutu_adi"), "maks_saniye": float(b.ayar("maks_saniye")), "dil": b.ayar("dil"),
+        "kayit_once": float(b.ayar("kayit_once")), "kayit_sonra": float(b.ayar("kayit_sonra")),
         "uyku_dakika": float(b.ayar("uyku_dakika")), "sessiz": b.sessiz_mi(),
         "gece": b.gece_mi() and b.ayar("gece_tema") == "1", "gece_bitis": b.ayar("gece_bitis"),
         "zil_acik": b.ayar("zil_acik") == "1", "zil_seviye": float(b.ayar("zil_seviye")),

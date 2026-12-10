@@ -165,7 +165,7 @@ After installation, **all settings are changed from the admin page** and take ef
 | Tab | Settings |
 |---|---|
 | **Kişiler** (People) | Bot status and invite link, people waiting for approval, contact name, photo, color, order, test message, remove/block |
-| **Ses** (Sound) | Automatic USB speaker/microphone choice, speaker and microphone selection, volume, microphone level, **Zili kutuda çal** (ring the chime on the box), chime on/off, chime volume, reminder interval for unheard messages |
+| **Ses** (Sound) | Automatic USB speaker/microphone choice, speaker and microphone selection, volume, microphone level, **Kayıt payı** (recording padding before the record button and after the stop button, default 1 s each), **Zili kutuda çal** (ring the chime on the box), chime on/off, chime volume, reminder interval for unheard messages |
 | **Ekran** (Screen) | Day and night brightness, sleep timeout (default 2 min), show clock while sleeping, dark night theme, screen orientation (touch rotates along) |
 | **Sessiz / Gece** (Quiet / Night) | Turn quiet mode on/off now, automatic quiet mode every night (default 19:30–07:30), "will be seen in the morning" note to senders at night |
 | **Genel** (General) | Box name, child's name (used in bot warnings), language (Turkish/English: box screen + bot messages), maximum recording length, number of stored messages, 👀 listened reaction, network access to the child screen, **admin PIN**, **bot token** |
@@ -183,6 +183,7 @@ The installer (image or script) grants the box what these buttons need: `/etc/su
 - **Person screen:** two big buttons.
   - Left, **listen**: if there are unheard messages (e.g. "3 new messages!") it plays **all of them in order, oldest first** ("Listening… 2/3"); once all are heard, it plays only the **last** message. The card glows while there are new messages.
   - Right, **microphone**: tap, talk, tap the square. The message is sent immediately and the screen returns home, showing "Sent to Mom" at the bottom.
+  - **Recording padding:** children start talking as they tap and tap stop too early, so the recording also keeps **1 second from before the microphone tap** and **1 second after the stop tap** (adjustable under **Ses › Kayıt payı**, 0–2 s). To do this, the microphone is open while a person screen is showing. The last second is kept in memory and discarded unless a recording starts; while a message is playing it isn't kept, so the message's audio doesn't end up in the reply. The microphone closes when the screen returns home.
 - **Chime:** a three-note chime plays when a new message arrives, waking the screen if it's asleep. While there are unheard messages, a soft chime repeats at the set interval (default 10 min). Chime and volume are on the **Ses** (Sound) tab.
 - **Sleep:** after 2 minutes without touch (default) the screen dims and shows a large 24-hour **clock** and the date (the clock shifts slightly every minute to avoid burn-in). Touch wakes it; the waking touch only turns the screen on and is not treated as a press on the contact or button underneath. On the person screen, the box returns home after at most 2 minutes.
 - **Quiet mode:** no chime or reminder, and new messages don't wake the screen. Messages still arrive; tiles glow and badges show, and the child sees them on the next touch.
@@ -274,7 +275,7 @@ yazilim/
 | `GET /` | Child screen (only from the device itself, or from the network if enabled on the admin page) |
 | `GET /api/durum` | Contacts, unread counts, connection state, settings |
 | `GET /api/mesajlar/{kisi}` | A contact's recent messages |
-| `POST /api/gonder?kisi=` | Upload a recording (webm/ogg/mp4); converted to Opus and sent to Telegram |
+| `POST /api/gonder?kisi=` | Upload a recording (the child screen sends WAV; webm/ogg/mp4 also work); converted to Opus with ffmpeg and sent to Telegram |
 | `POST /api/dinlendi/{mesaj}` | Mark as listened (👀 reaction to the sender) |
 | `GET /ws` | Live events: new message, connection, contact changes |
 | `GET /yonetim` | Admin page |
